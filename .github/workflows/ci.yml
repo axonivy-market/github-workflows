@@ -111,11 +111,53 @@ jobs:
           echo "Collected projects: ${projects[@]}"
           ${workDir}/engine/bin/EngineConfigCli migrate-project ${projects[@]}
         fi
-
+        
         if [ -n "$workDir" ] && [ -d "$workDir/engine" ]; then
           echo "Removing ivy engine at $workDir/engine"
           rm -rf "$workDir/engine"
         fi
+
+    - name: Update ivy project parent to latest snapshot
+      if: ! ${{ inputs.migrateToLatestIvyVersion}}
+      run: |
+        metadataUrl="https://maven.axonivy.com/com/axonivy/ivy/api/ivy-project-parent/maven-metadata.xml"
+        parentSeries=$(find . -name pom.xml -not -path "*/target/*" -print0 |
+          xargs -0 grep -h -A 2 "<artifactId>ivy-project-parent</artifactId>" 2>/dev/null |
+          sed -nE 's/.*<version>([0-9]+\.[0-9]+)\.[0-9]+(-SNAPSHOT)?<\/version>.*/\1/p' |
+          head -n 1 || true)
+        if [ -z "$parentSeries" ]; then
+          echo "::error::Could not determine ivy-project-parent major.minor from project POMs"
+          exit 1
+        fi
+
+        metadata=$(curl --fail --silent --show-error --location "$metadataUrl")
+        parentVersion=$(printf '%s\n' "$metadata" |
+          awk -v series="$parentSeries" '
+            /<version>/ {
+              version = $0
+              sub(/.*<version>/, "", version)
+              sub(/<\/version>.*/, "", version)
+              if (version ~ /^[0-9]+\.[0-9]+\.[0-9]+-SNAPSHOT$/) {
+                versionSeries = version
+                sub(/\.[0-9]+-SNAPSHOT$/, "", versionSeries)
+                patch = version
+                sub(/^.*\./, "", patch)
+                sub(/-SNAPSHOT$/, "", patch)
+                if (versionSeries == series && patch != "999") print version
+              }
+            }
+          ' | sort -V | tail -n 1)
+        if [ -z "$parentVersion" ]; then
+          echo "::error::No ivy-project-parent SNAPSHOT found for series ${parentSeries}.x"
+          exit 1
+        fi
+
+        echo "Updating ivy-project-parent to ${parentVersion}"
+        mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:update-parent \
+          -DparentVersion="${parentVersion}" \
+          -DskipResolution=true \
+          -DgenerateBackupPoms=false \
+          -U
 
     - name: Build with Maven
       run: mvn clean verify --batch-mode --fail-at-end ${{ inputs.mvnArgs }} ${{ secrets.mvnArgs }}
