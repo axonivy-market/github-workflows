@@ -30,7 +30,7 @@ on:
 
 jobs:
   build:
-    uses: axonivy-market/github-workflows/.github/workflows/ci.yml@v14
+    uses: ./.github/workflows/ci.yml
     with:
       mvnArgs: '"-Divy.engine.download.url=https://dev.axonivy.com/permalink/${{ inputs.ivyVersion }}/axonivy-engine.zip" "-Divy.engine.version=[14.0.0,]" ${{ inputs.mvnArgs }}'
       javaVersion: ${{ inputs.javaVersion }}

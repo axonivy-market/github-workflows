@@ -31,10 +31,24 @@ jobs:
         distribution: temurin
         server-id: github
 
+    - name: Restore Maven distribution
+      id: maven-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.tool_cache }}/maven/${{ inputs.mvnVersion }}
+        key: maven-install-${{ runner.os }}-${{ runner.arch }}-${{ inputs.mvnVersion }}
+
     - name: Setup Maven
       uses: stCarolas/setup-maven@v5
       with:
         maven-version: ${{ inputs.mvnVersion }}
+
+    - name: Save Maven distribution
+      if: ${{ steps.maven-cache.outputs.cache-primary-key && steps.maven-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.tool_cache }}/maven/${{ inputs.mvnVersion }}
+        key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
     - name: Configure Git
       run: |
