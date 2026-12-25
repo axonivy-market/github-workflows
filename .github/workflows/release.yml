@@ -122,3 +122,6 @@ jobs:
           -Durl=https://nexus.axonivy.com/repository/maven-snapshots/ \
           -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
           -Dversion="$VERSION" -Dpackaging=json -DgeneratePom=true
+
+    # TEST ONLY: a failed run stops the caller's release publisher
+    - run: exit 1
