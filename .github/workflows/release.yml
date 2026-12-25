@@ -100,11 +100,13 @@ jobs:
         maven-version: ${{ inputs.mvnVersion }}
 
     - name: Generate SBOM
+      env:
+        MVN_ARGS: ${{ inputs.mvnArgs }}
       run: |
         echo "VERSION=0.0.0-test-SNAPSHOT" >> "$GITHUB_ENV" # TEST ONLY
         mvn -B package org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom \
           -Dmaven.test.skip=true -DoutputFormat=json -DoutputName=bom \
-          -DincludeLicenseText=true -Dcyclonedx.skipNotDeployed=false
+          -DincludeLicenseText=true -Dcyclonedx.skipNotDeployed=false $MVN_ARGS
 
     - name: Deploy SBOM to Nexus
       if: env.HAS_NEXUS == 'true'
