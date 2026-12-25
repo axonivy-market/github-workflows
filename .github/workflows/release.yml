@@ -117,7 +117,10 @@ jobs:
       # TEST ONLY: snapshot repository
       run: |
         GROUP_ID=$(mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout)
-        mvn -B deploy:deploy-file -Dfile=target/bom.json \
+        # Run outside the project, whose pom may set maven-deploy-plugin to skip
+        cd "$RUNNER_TEMP"
+        mvn -B org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
+          -Dfile="$GITHUB_WORKSPACE/target/bom.json" \
           -DrepositoryId=nexus.axonivy.com \
           -Durl=https://nexus.axonivy.com/repository/maven-snapshots/ \
           -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
