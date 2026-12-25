@@ -12,9 +12,15 @@ on:
       mvnArgs:
         type: string
         required: false
+    secrets:
+      NEXUS_AXONIVY_COM_USER:
+        required: false
+      NEXUS_AXONIVY_COM_PASSWORD:
+        required: false
 
 jobs:
   build:
+    if: false # TEST ONLY: nothing gets released
     runs-on: ubuntu-latest
 
     steps:
@@ -70,3 +76,47 @@ jobs:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         pr_assignee: ${{ github.actor }}
         pr_label: "skip-changelog"
+
+  sbom:
+    runs-on: ubuntu-latest
+    env:
+      HAS_NEXUS: ${{ secrets.NEXUS_AXONIVY_COM_USER != '' }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Java JDK
+      uses: actions/setup-java@v4
+      with:
+        java-version: ${{ inputs.javaVersion }}
+        distribution: temurin
+        server-id: nexus.axonivy.com
+        server-username: NEXUS_USERNAME
+        server-password: NEXUS_PASSWORD
+
+    - name: Setup Maven
+      uses: stCarolas/setup-maven@v5
+      with:
+        maven-version: ${{ inputs.mvnVersion }}
+
+    - name: Generate SBOM
+      run: |
+        echo "VERSION=0.0.0-test-SNAPSHOT" >> "$GITHUB_ENV" # TEST ONLY
+        mvn -B package org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom \
+          -Dmaven.test.skip=true -DoutputFormat=json -DoutputName=bom \
+          -DincludeLicenseText=true -Dcyclonedx.skipNotDeployed=false
+
+    - name: Deploy SBOM to Nexus
+      if: env.HAS_NEXUS == 'true'
+      env:
+        NEXUS_USERNAME: ${{ secrets.NEXUS_AXONIVY_COM_USER }}
+        NEXUS_PASSWORD: ${{ secrets.NEXUS_AXONIVY_COM_PASSWORD }}
+        REPO: ${{ github.event.repository.name }}
+      # TEST ONLY: snapshot repository
+      run: |
+        GROUP_ID=$(mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout)
+        mvn -B deploy:deploy-file -Dfile=target/bom.json \
+          -DrepositoryId=nexus.axonivy.com \
+          -Durl=https://nexus.axonivy.com/repository/maven-snapshots/ \
+          -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
+          -Dversion="$VERSION" -Dpackaging=json -DgeneratePom=true
