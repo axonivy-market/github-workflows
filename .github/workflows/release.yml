@@ -16,6 +16,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      MAVEN_REPOSITORY_URL: https://maven.pkg.github.com/${{ github.repository }}
+      MVN_ARGS: ${{ inputs.mvnArgs }}
+      RELEASE_DIR: target/checkout
+      SBOM_FILE: target/bom.json
 
     steps:
     - uses: actions/checkout@v4
@@ -56,10 +61,18 @@ jobs:
         git config user.name "${{ github.actor }}"
         git checkout -b new-release
 
-    - name: Build with Maven
+    - name: Prepare and perform Maven release with SBOM
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: mvn --batch-mode -Darguments="-Dmaven.test.skip=true -DaltDeploymentRepository=github::https://maven.pkg.github.com/axonivy-market/${{ github.event.repository.name }}" release:prepare release:perform ${{ inputs.mvnArgs }}
+      # Generate the SBOM in the same Maven build so its hashes match the deployed artifacts.
+      run: |
+        mvn --batch-mode \
+          -Dgoals="deploy org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom" \
+          -Darguments="-Dmaven.test.skip=true \
+            -DaltDeploymentRepository=github::$MAVEN_REPOSITORY_URL \
+            -DoutputFormat=json -DincludeLicenseText=true \
+            -Dcyclonedx.skipNotDeployed=false -DoutputReactorProjects=false" \
+          release:prepare release:perform $MVN_ARGS
 
     - name: Create pull request
       uses: repo-sync/pull-request@v2
@@ -71,32 +84,27 @@ jobs:
         pr_assignee: ${{ github.actor }}
         pr_label: "skip-changelog"
 
-    - name: Generate and deploy SBOM
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        MVN_ARGS: ${{ inputs.mvnArgs }}
-        REPO: ${{ github.event.repository.name }}
-      run: |
-        cd target/checkout
-        mvn -B package org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom \
-          -Dmaven.test.skip=true -DoutputFormat=json -DoutputName=bom \
-          -DincludeLicenseText=true -Dcyclonedx.skipNotDeployed=false $MVN_ARGS
-
-        GROUP_ID=$(mvn -B help:evaluate -Dexpression=project.groupId -q -DforceStdout)
-        VERSION=$(mvn -B help:evaluate -Dexpression=project.version -q -DforceStdout)
-
-        # Run outside the project, whose pom may set maven-deploy-plugin to skip
-        cd "$RUNNER_TEMP"
-        mvn -B org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
-          -Dfile="$GITHUB_WORKSPACE/target/checkout/target/bom.json" \
-          -DrepositoryId=github \
-          -Durl="https://maven.pkg.github.com/${{ github.repository }}" \
-          -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
-          -Dversion="$VERSION" -Dpackaging=json -DgeneratePom=true
-
     - name: Upload SBOM artifact
       uses: actions/upload-artifact@v7
       with:
         name: sbom
-        path: target/checkout/target/bom.json
+        path: ${{ env.RELEASE_DIR }}/${{ env.SBOM_FILE }}
         if-no-files-found: error
+
+    - name: Deploy SBOM to GitHub Packages
+      working-directory: ${{ env.RELEASE_DIR }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        REPO: ${{ github.event.repository.name }}
+      run: |
+        GROUP_ID=$(jq -er '.metadata.component.group' "$SBOM_FILE")
+        VERSION=$(jq -er '.metadata.component.version' "$SBOM_FILE")
+
+        # Run outside the project, whose pom may set maven-deploy-plugin to skip
+        cd "$RUNNER_TEMP"
+        mvn -B org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
+          -Dfile="$GITHUB_WORKSPACE/$RELEASE_DIR/$SBOM_FILE" \
+          -DrepositoryId=github \
+          -Durl="$MAVEN_REPOSITORY_URL" \
+          -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
+          -Dversion="$VERSION" -Dpackaging=json -DgeneratePom=true
