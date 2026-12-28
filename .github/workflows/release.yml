@@ -15,6 +15,7 @@ on:
 
 jobs:
   build:
+    if: false # TEST ONLY: nothing gets released
     runs-on: ubuntu-latest
 
     steps:
@@ -70,3 +71,57 @@ jobs:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         pr_assignee: ${{ github.actor }}
         pr_label: "skip-changelog"
+
+  sbom:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Java JDK
+      uses: actions/setup-java@v4
+      with:
+        java-version: ${{ inputs.javaVersion }}
+        distribution: temurin
+        server-id: github
+        server-username: GITHUB_ACTOR
+        server-password: GITHUB_TOKEN
+
+    - name: Setup Maven
+      uses: stCarolas/setup-maven@v5
+      with:
+        maven-version: ${{ inputs.mvnVersion }}
+
+    - name: Generate SBOM
+      env:
+        MVN_ARGS: ${{ inputs.mvnArgs }}
+      run: |
+        echo "VERSION=0.0.0-test-SNAPSHOT" >> "$GITHUB_ENV" # TEST ONLY
+        mvn -B package org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom \
+          -Dmaven.test.skip=true -DoutputFormat=json -DoutputName=bom \
+          -DincludeLicenseText=true -Dcyclonedx.skipNotDeployed=false $MVN_ARGS
+
+    - name: Upload SBOM artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: sbom
+        path: target/bom.json
+        if-no-files-found: error
+
+    - name: Deploy SBOM to GitHub Packages
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        REPO: ${{ github.event.repository.name }}
+      run: |
+        GROUP_ID=$(mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout)
+        # Run outside the project, whose pom may set maven-deploy-plugin to skip
+        cd "$RUNNER_TEMP"
+        mvn -B org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
+          -Dfile="$GITHUB_WORKSPACE/target/bom.json" \
+          -DrepositoryId=github \
+          -Durl="https://maven.pkg.github.com/${{ github.repository }}" \
+          -DgroupId="$GROUP_ID" -DartifactId="$REPO-bom" \
+          -Dversion="$VERSION" -Dpackaging=json -DgeneratePom=true
+
+    # TEST ONLY: a failed run stops the caller's release publisher
+    - run: exit 1
